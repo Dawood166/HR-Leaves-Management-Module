@@ -1,0 +1,189 @@
+<main class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">S</span>
+      <div>
+        <strong>HR Leaves</strong>
+        <small>Management Module</small>
+      </div>
+    </div>
+    <nav>
+      @for (tab of tabs; track tab.id) {
+        <button type="button" [class.active]="activeTab() === tab.id" (click)="activeTab.set(tab.id)">
+          {{ tab.label }}
+        </button>
+      }
+    </nav>
+  </aside>
+
+  <section class="content">
+    <header class="topbar">
+      <div>
+        <h1>Leave operations</h1>
+        <p>Track balances, approvals, settlements, and request history.</p>
+      </div>
+      <button type="button" class="primary" (click)="activeTab.set('apply')">New request</button>
+    </header>
+
+    @if (toast()) { <div class="toast success">{{ toast() }}</div> }
+    @if (error()) { <div class="toast error">{{ error() }}</div> }
+
+    @if (activeTab() === 'dashboard') {
+      <section class="panel">
+        <div class="section-head">
+          <div>
+            <h2>Employee dashboard</h2>
+            <p>Total available balance: <strong>{{ totalAvailable() | number:'1.0-2' }}</strong> days</p>
+          </div>
+          <button type="button" class="secondary" (click)="exportCsv()">Export CSV</button>
+        </div>
+
+        <div class="filters">
+          <select [(ngModel)]="filters.employeeId" (change)="loadBalances(); loadRequests(); loadSettlements()">
+            @for (employee of employees(); track employee.id) {
+              <option [value]="employee.id">{{ employee.fullName }}</option>
+            }
+          </select>
+          <select [(ngModel)]="filters.status" (change)="loadRequests()">
+            <option value="">All statuses</option>
+            <option value="1">Pending</option>
+            <option value="2">Approved</option>
+            <option value="3">Rejected</option>
+            <option value="4">Cancelled</option>
+          </select>
+          <select [(ngModel)]="filters.leaveTypeId" (change)="loadRequests()">
+            <option value="">All types</option>
+            @for (type of leaveTypes(); track type.id) {
+              <option [value]="type.id">{{ type.name }}</option>
+            }
+          </select>
+          <input type="date" [(ngModel)]="filters.from" (change)="loadRequests()">
+          <input type="date" [(ngModel)]="filters.to" (change)="loadRequests()">
+          <select [(ngModel)]="filters.sort" (change)="loadRequests()">
+            <option value="start-desc">Newest start</option>
+            <option value="type">Leave type</option>
+            <option value="status">Status</option>
+          </select>
+        </div>
+
+        <div class="balance-grid">
+          @for (balance of balances(); track balance.id) {
+            <article class="balance-card">
+              <span>{{ balance.leaveTypeName }}</span>
+              <strong>{{ balance.availableDays | number:'1.0-2' }}</strong>
+              <progress [value]="balance.availableDays" [max]="balance.entitledDays + balance.adjustedDays || 1"></progress>
+              <small>Used {{ balance.usedDays }} / Entitled {{ balance.entitledDays }}</small>
+            </article>
+          }
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Employee</th><th>Type</th><th>Dates</th><th>Days</th><th>Status</th><th></th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (request of requests(); track request.id) {
+                <tr>
+                  <td>{{ request.employeeName }}</td>
+                  <td>{{ request.leaveTypeName }}</td>
+                  <td>{{ request.startDate | date:'mediumDate' }} - {{ request.endDate | date:'mediumDate' }}</td>
+                  <td>{{ request.daysRequested }}</td>
+                  <td><span class="status s{{ request.status }}">{{ statusLabels[request.status] }}</span></td>
+                  <td><button type="button" class="ghost" (click)="cancel(request.id)">Cancel</button></td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+    }
+
+    @if (activeTab() === 'apply') {
+      <section class="panel narrow">
+        <h2>Apply for leave</h2>
+        <form (ngSubmit)="apply()" class="form-grid">
+          <label>Employee<select required [(ngModel)]="application.employeeId" name="employeeId" (change)="saveDraft()">@for (employee of employees(); track employee.id) { <option [value]="employee.id">{{ employee.fullName }}</option> }</select></label>
+          <label>Leave type<select required [(ngModel)]="application.leaveTypeId" name="leaveTypeId" (change)="saveDraft()">@for (type of leaveTypes(); track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
+          <label>Start date<input required type="date" [(ngModel)]="application.startDate" name="startDate" (change)="saveDraft()"></label>
+          <label>End date<input required type="date" [(ngModel)]="application.endDate" name="endDate" (change)="saveDraft()"></label>
+          <label class="span">Reason<textarea required rows="4" [(ngModel)]="application.reason" name="reason" (input)="saveDraft()"></textarea></label>
+          @if (balanceForApplication(); as balance) {
+            <div class="hint span" [class.warning]="balance.availableDays < 3">Available {{ balance.availableDays }} {{ balance.leaveTypeName }} days</div>
+          }
+          <button class="primary span" type="submit">Submit request</button>
+        </form>
+      </section>
+    }
+
+    @if (activeTab() === 'approvals') {
+      <section class="panel">
+        <div class="section-head">
+          <h2>Leave approval page</h2>
+          <div class="actions">
+            <input placeholder="Optional rejection comment" [(ngModel)]="rejectionComment">
+            <button class="secondary" type="button" (click)="bulk(2)">Approve selected</button>
+            <button class="danger" type="button" (click)="bulk(3)">Reject selected</button>
+          </div>
+        </div>
+        @for (request of pendingRequests(); track request.id) {
+          <article class="approval-row">
+            <input type="checkbox" [checked]="selectedIds().has(request.id)" (change)="toggleSelected(request.id)">
+            <div>
+              <strong>{{ request.employeeName }}</strong>
+              <span>{{ request.leaveTypeName }} · {{ request.startDate | date:'mediumDate' }} - {{ request.endDate | date:'mediumDate' }} · {{ request.daysRequested }} days</span>
+              <p>{{ request.reason }}</p>
+            </div>
+            <button class="secondary" type="button" (click)="approve(request.id)">Approve</button>
+            <button class="danger" type="button" (click)="reject(request.id)">Reject</button>
+          </article>
+        }
+      </section>
+    }
+
+    @if (activeTab() === 'types') {
+      <section class="panel split">
+        <form (ngSubmit)="saveType()" class="form-stack">
+          <h2>Leave types management</h2>
+          <label>Name<input required [(ngModel)]="typeForm.name" name="name"></label>
+          <label>Default days<input required type="number" [(ngModel)]="typeForm.defaultDays" name="defaultDays"></label>
+          <label>Accrual / month<input type="number" step="0.25" [(ngModel)]="typeForm.accrualRatePerMonth" name="accrualRatePerMonth"></label>
+          <label class="check"><input type="checkbox" [(ngModel)]="typeForm.isAccrued" name="isAccrued"> Accrued</label>
+          <label class="check"><input type="checkbox" [(ngModel)]="typeForm.isActive" name="isActive"> Active</label>
+          <button class="primary" type="submit">Save type</button>
+        </form>
+        <div class="list">
+          @for (type of leaveTypes(); track type.id) {
+            <button type="button" class="list-item" (click)="editType(type)">
+              <strong>{{ type.name }}</strong>
+              <span>{{ type.defaultDays }} days · {{ type.isAccrued ? 'Accrued' : 'Fixed' }}</span>
+            </button>
+          }
+        </div>
+      </section>
+    }
+
+    @if (activeTab() === 'settlements') {
+      <section class="panel split">
+        <form (ngSubmit)="createSettlement()" class="form-stack">
+          <h2>Leave settlements</h2>
+          <label>Employee<select [(ngModel)]="settlementForm.employeeId" name="settlementEmployee">@for (employee of employees(); track employee.id) { <option [value]="employee.id">{{ employee.fullName }}</option> }</select></label>
+          <label>Leave type<select [(ngModel)]="settlementForm.leaveTypeId" name="settlementType">@for (type of leaveTypes(); track type.id) { <option [value]="type.id">{{ type.name }}</option> }</select></label>
+          <label>Adjustment days<input type="number" step="0.5" [(ngModel)]="settlementForm.adjustmentDays" name="adjustment"></label>
+          <label>Reason<textarea rows="3" [(ngModel)]="settlementForm.reason" name="settlementReason"></textarea></label>
+          <button class="primary" type="submit">Adjust balance</button>
+        </form>
+        <div class="list">
+          @for (settlement of settlements(); track settlement.id) {
+            <article class="list-item static">
+              <strong>{{ settlement.adjustmentDays }} {{ settlement.leaveTypeName }} days</strong>
+              <span>{{ settlement.employeeName }} · {{ settlement.reason }}</span>
+            </article>
+          }
+        </div>
+      </section>
+    }
+  </section>
+</main>
